@@ -1,0 +1,69 @@
+name: Fetch Bank Pagi APK
+
+on:
+  push:
+    paths:
+      - ".github/workflows/fetch-pagi.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Bank Pagi (com.pagi.nativeapp)
+        run: |
+          set -e
+          URL="https://dl.dlapk.net/file/H04RX5nhyo28XCRsU9wpalCh7BWOzoedEuZuXOQK0eVzTSuSvdUnQr9IR1dqCZYspIriJWEeAxUpVV8yXH9QMqc5vOWldxg11OFqfRD6rKqfHBd0wYJT6gXW5mt8B0wgoWRgKHRiEngpwtQe4s7QgugPc_z_dssFQD0uLieEcV5dK6eb1v2vr2zbD81p9PgTmpAShUeLCOuBHMb62YCfLY-zmZHZZHw60jQsXytMDeMYAaMbjwDEJ82azP4-6yPPpNePfZvdib7XQA7Lzvlpay1LPW2wxCyoIQTCa2ULlqHEsZuTCSxmfbX-cjWW2AZPQ8mz_HQuZHGaMgIidw0mlHCdtADrwTRRZLvPcXb3tJLO"
+          curl -fL -A "Mozilla/5.0" -o pagi.xapk "$URL" || {
+            echo "Direct URL expired, trying apkeep..."
+            curl -fL -o apkeep https://github.com/EFForg/apkeep/releases/latest/download/apkeep-x86_64-unknown-linux-gnu
+            chmod +x apkeep
+            ./apkeep -a com.pagi.nativeapp -d apk-pure .
+            mv com.pagi.nativeapp.xapk pagi.xapk 2>/dev/null || mv com.pagi.nativeapp.apk pagi.xapk
+          }
+          ls -lh pagi.xapk
+
+      - name: Verify MATAF signature & prepare assets
+        id: verify
+        run: |
+          python3 - << "EOF"
+          import zipfile, json, hashlib, struct, re
+          with zipfile.ZipFile("pagi.xapk") as z:
+              m = json.loads(z.read("manifest.json").decode())
+              ver = m["version_name"]
+              print("Version:", ver, "Code:", m["version_code"])
+              base = z.read("com.pagi.nativeapp.apk")
+          idx = base.rfind(b"APK Sig Block 42")
+          assert idx != -1, "Missing APK Sig Block"
+          chunk = base[max(0, idx - 16384):idx]
+          found_sha = None
+          for i in range(len(chunk) - 4):
+              if chunk[i:i+2] == b"\x30\x82":
+                  l = struct.unpack(">H", chunk[i+2:i+4])[0] + 4
+                  if 400 < l < 4096 and b"MATAF" in chunk[i:i+l]:
+                      found_sha = hashlib.sha256(chunk[i:i+l]).hexdigest()
+                      break
+          expected = "c26b8d651c0f08738c5ee8425047b792753a683340d81f6fb9fc4280981b1aaa"
+          assert found_sha == expected, f"Signature mismatch: {found_sha}"
+          print("Verified MATAF signature:", found_sha)
+          with open("ver.txt", "w") as f:
+              f.write(ver)
+          EOF
+          VER=$(cat ver.txt)
+          echo "version=$VER" >> $GITHUB_OUTPUT
+          cp pagi.xapk "Bank_Pagi_${VER}.xapk"
+          cp pagi.xapk "Bank_Pagi_${VER}_xapk.zip"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER="${{ steps.verify.outputs.version }}"
+          TAG="v${VER}"
+          gh release create "$TAG" "Bank_Pagi_${VER}.xapk" "Bank_Pagi_${VER}_xapk.zip" \
+            --title "Bank PAGI (com.pagi.nativeapp) v${VER}" \
+            --notes "Official Bank PAGI Android split APK bundle (v${VER}), verified MATAF signing certificate." \
+            --latest || gh release upload "$TAG" "Bank_Pagi_${VER}.xapk" "Bank_Pagi_${VER}_xapk.zip" --clobber
