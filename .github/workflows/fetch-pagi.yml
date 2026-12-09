@@ -30,7 +30,7 @@ jobs:
         id: verify
         run: |
           python3 - << "EOF"
-          import zipfile, json, hashlib, struct, re
+          import zipfile, json, hashlib, struct
           with zipfile.ZipFile("pagi.xapk") as z:
               m = json.loads(z.read("manifest.json").decode())
               ver = m["version_name"]
@@ -63,7 +63,9 @@ jobs:
         run: |
           VER="${{ steps.verify.outputs.version }}"
           TAG="v${VER}"
+          REPO="${{ github.repository }}"
           gh release create "$TAG" "Bank_Pagi_${VER}.xapk" "Bank_Pagi_${VER}_xapk.zip" \
+            -R "$REPO" \
             --title "Bank PAGI (com.pagi.nativeapp) v${VER}" \
             --notes "Official Bank PAGI Android split APK bundle (v${VER}), verified MATAF signing certificate." \
-            --latest || gh release upload "$TAG" "Bank_Pagi_${VER}.xapk" "Bank_Pagi_${VER}_xapk.zip" --clobber
+            --latest || gh release upload "$TAG" "Bank_Pagi_${VER}.xapk" "Bank_Pagi_${VER}_xapk.zip" -R "$REPO" --clobber
